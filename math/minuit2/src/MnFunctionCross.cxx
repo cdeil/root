@@ -32,6 +32,7 @@ MnCross MnFunctionCross::operator()(std::span<const unsigned int> par, std::span
    //   double edmmax = 0.5*0.001*toler*fFCN.Up();
 
    unsigned int npar = par.size();
+   const bool isContour = npar == 2;
    unsigned int nfcn = 0;
    const MnMachinePrecision &prec = fState.Precision();
    // tolerance used when calling Migrad
@@ -141,7 +142,10 @@ MnCross MnFunctionCross::operator()(std::span<const unsigned int> par, std::span
    flsb[0] = min0.Fval();
    flsb[0] = std::max(flsb[0], aminsv + 0.1 * up);
    aopt = std::sqrt(up / (flsb[0] - aminsv)) - 1.;
-   if (std::fabs(flsb[0] - aim) < tlf)
+   // A zero correction would repeat the midpoint and leave no slope to estimate.
+   if (isContour && (min0.Fval() == aim || (aopt == 0. && std::fabs(min0.Fval() - aim) < tlf)))
+      return MnCross(0., min0.UserState(), nfcn);
+   if (!isContour && std::fabs(flsb[0] - aim) < tlf)
       return MnCross(aopt, min0.UserState(), nfcn);
 
    if (aopt > 1.)
@@ -191,6 +195,8 @@ MnCross MnFunctionCross::operator()(std::span<const unsigned int> par, std::span
    ipt++;
    alsb[1] = aopt;
    flsb[1] = min1.Fval();
+   if (isContour && flsb[1] == aim)
+      return MnCross(alsb[1], min1.UserState(), nfcn);
    double dfda = (flsb[1] - flsb[0]) / (alsb[1] - alsb[0]);
 
    print.Debug("aopt", aopt, "min1Val", flsb[1], "dfda", dfda);
@@ -272,7 +278,8 @@ L460:
    tla = tlr;
    if (std::fabs(aopt) > 1.)
       tla = tlr * std::fabs(aopt);
-   if (adist < tla && fdist < tlf) {
+   bool candidateConverged = adist < tla && fdist < tlf;
+   if (!isContour && candidateConverged) {
       print.Info("Return: Found good value for aopt = ",aopt);
       return MnCross(aopt, min1.UserState(), nfcn);
    }
@@ -327,6 +334,8 @@ L460:
    ipt++;
    alsb[2] = aopt;
    flsb[2] = min2.Fval();
+   if (isContour && (flsb[2] == aim || (candidateConverged && std::fabs(flsb[2] - aim) < tlf)))
+      return MnCross(alsb[2], min2.UserState(), nfcn);
 
    // now we have three points, ask how many < AIM
 
@@ -432,7 +441,8 @@ L500:
       print.Debug("Delta(aopt)", std::fabs(aopt - alsb[ibest]), "tla", tla, "Delta(F)", std::fabs(flsb[ibest] - aim),
                   "tlf", tlf);
 
-      if (std::fabs(aopt - alsb[ibest]) < tla && std::fabs(flsb[ibest] - aim) < tlf) {
+      candidateConverged = std::fabs(aopt - alsb[ibest]) < tla && std::fabs(flsb[ibest] - aim) < tlf;
+      if (!isContour && candidateConverged) {
          print.Debug("Return: Found best value is within tolerance, aopt",aopt,"F=",flsb[ibest]);
          return MnCross(aopt, min2.UserState(), nfcn);
       }
@@ -540,6 +550,8 @@ L500:
       // replace odd point with new one (which is the best of three)
       alsb[iout] = aopt;
       flsb[iout] = min2.Fval();
+      if (isContour && (flsb[iout] == aim || (candidateConverged && std::fabs(flsb[iout] - aim) < tlf)))
+         return MnCross(alsb[iout], min2.UserState(), nfcn);
       ibest = iout;
    } while (ipt < maxitr);
 

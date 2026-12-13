@@ -3,6 +3,12 @@
 // Author: Jonas Rembser, CERN 01/2026
 
 #include <Minuit2/FCNBase.h>
+#include <Minuit2/MnContours.h>
+#include <Minuit2/MnCross.h>
+#include <Minuit2/MnFunctionCross.h>
+#include <Minuit2/MnMinos.h>
+#include <Minuit2/MinosError.h>
+#include <Minuit2/MnStrategy.h>
 #include <Minuit2/MnHesse.h>
 #include <Minuit2/MnMigrad.h>
 #include <Minuit2/MnUserParameters.h>
@@ -646,4 +652,144 @@ TEST(Minuit2, InvertSymMatrix)
          EXPECT_NEAR(sum, i == j ? 1. : 0., 1e-12) << "(" << i << ", " << j << ")";
       }
    }
+}
+
+TEST(Minuit2, MnFunctionCrossRefinesCloseContourMidpoint)
+{
+   using namespace ROOT::Minuit2;
+   QuadraticFCNBase fcn;
+   const std::vector<unsigned int> axes{0, 1};
+   const std::vector<double> midpoint{std::sqrt(0.995), 0.};
+   const std::vector<double> direction{4., 8.};
+   MnUserParameters parameters;
+   parameters.Add("x", 0., 0.1);
+   parameters.Add("y", 0., 0.1);
+   parameters.Add("z", 0., 0.1);
+   MnUserParameterState state(parameters);
+   state.Fix(0);
+   state.Fix(1);
+   state.Fix(2);
+   const MnStrategy strategy{1};
+   const MnFunctionCross cross(fcn, state, 0., strategy);
+   const MnCross result = cross(axes, midpoint, direction, 0.1, 200);
+
+   ASSERT_TRUE(result.IsValid());
+   EXPECT_GT(result.NFcn(), 1u);
+   const double x = midpoint[0] + result.Value() * direction[0];
+   const double y = midpoint[1] + result.Value() * direction[1];
+   EXPECT_NEAR(fcn({x, y, 0.}), fcn.Up(), 0.01 * fcn.Up());
+   EXPECT_DOUBLE_EQ(x, result.State().Value(0));
+   EXPECT_DOUBLE_EQ(y, result.State().Value(1));
+
+   const std::vector<double> exactMidpoint{1., 0.};
+   const MnCross exact = cross(axes, exactMidpoint, direction, 0.1, 200);
+   ASSERT_TRUE(exact.IsValid());
+   EXPECT_EQ(exact.NFcn(), 1u);
+   EXPECT_DOUBLE_EQ(exact.Value(), 0.);
+   EXPECT_DOUBLE_EQ(exact.State().Fval(), fcn.Up());
+}
+
+namespace {
+
+class CircleFCN : public ROOT::Minuit2::FCNBase {
+   mutable bool fSawNonFinite = false;
+
+public:
+   double operator()(const std::vector<double> &point) const override
+   {
+      const double value = point[0] * point[0] + point[1] * point[1];
+      if (!std::isfinite(value))
+         fSawNonFinite = true;
+      return value;
+   }
+
+   bool SawNonFinite() const { return fSawNonFinite; }
+   double Up() const override { return 1.; }
+};
+
+class SkewedFCN : public ROOT::Minuit2::FCNBase {
+public:
+   double operator()(const std::vector<double> &point) const override
+   {
+      const double x = point[0];
+      return x * x * (1. + x * (0.005 + 0.0001 * x));
+   }
+
+   double Up() const override { return 1.; }
+};
+
+} // namespace
+
+TEST(Minuit2, MnFunctionCrossHandlesRoundedZeroContourStep)
+{
+   using namespace ROOT::Minuit2;
+   const CircleFCN fcn;
+   const double q = 1. / std::sqrt(2.);
+   const std::vector<double> midpoint{q, q};
+   const std::vector<double> direction{1., 1.};
+   const std::vector<unsigned int> axes{0, 1};
+   const double score = fcn(midpoint);
+   ASSERT_LT(score, fcn.Up());
+   ASSERT_EQ(std::sqrt(fcn.Up() / score) - 1., 0.);
+
+   MnUserParameters parameters;
+   parameters.Add("x", 0., 0.1);
+   parameters.Add("y", 0., 0.1);
+   MnUserParameterState state(parameters);
+   state.Fix(0);
+   state.Fix(1);
+   const MnStrategy strategy{1};
+   const MnFunctionCross cross(fcn, state, 0., strategy);
+   const MnCross result = cross(axes, midpoint, direction, 0.1, 200);
+
+   EXPECT_FALSE(fcn.SawNonFinite());
+   ASSERT_TRUE(result.IsValid());
+   EXPECT_EQ(result.NFcn(), 1u);
+   EXPECT_EQ(result.Value(), 0.);
+   EXPECT_DOUBLE_EQ(result.State().Value(0), midpoint[0]);
+   EXPECT_DOUBLE_EQ(result.State().Value(1), midpoint[1]);
+   EXPECT_DOUBLE_EQ(result.State().Fval(), score);
+}
+
+TEST(Minuit2, MnContoursRefinesDenseCircle)
+{
+   using namespace ROOT::Minuit2;
+   const CircleFCN fcn;
+   MnUserParameters parameters;
+   parameters.Add("x", 0., 0.1);
+   parameters.Add("y", 0., 0.1);
+   const FunctionMinimum minimum = MnMigrad(fcn, parameters)(200, 1e-4);
+   ASSERT_TRUE(minimum.IsValid());
+   const MnContours contour(fcn, minimum);
+   double previousArea = 0.;
+   for (unsigned int size : {32u, 64u, 128u, 256u}) {
+      const auto points = contour(0, 1, size);
+      ASSERT_EQ(points.size(), size);
+      double area = 0.;
+      for (unsigned int i = 0; i < size; ++i) {
+         const auto [x, y] = points[i];
+         const auto [previousX, previousY] = points[(i + size - 1) % size];
+         const auto [nextX, nextY] = points[(i + 1) % size];
+         EXPECT_NEAR(fcn({x, y}), fcn.Up(), 0.01 * fcn.Up());
+         EXPECT_GT(std::fabs((x - previousX) * (nextY - y) - (y - previousY) * (nextX - x)), 1e-12);
+         area += 0.5 * (x * nextY - y * nextX);
+      }
+      EXPECT_GT(area, previousArea);
+      previousArea = area;
+   }
+   EXPECT_NEAR(previousArea, std::acos(-1.), 0.002);
+}
+
+TEST(Minuit2, MnMinosKeepsSkewedInterval)
+{
+   using namespace ROOT::Minuit2;
+   const SkewedFCN fcn;
+   MnUserParameters parameters;
+   parameters.Add("x", 0., 0.1);
+   const FunctionMinimum minimum = MnMigrad(fcn, parameters)(200, 1e-4);
+   ASSERT_TRUE(minimum.IsValid());
+   const MinosError error = MnMinos(fcn, minimum).Minos(0);
+   ASSERT_TRUE(error.IsValid());
+   EXPECT_LT(error.Min() + error.Lower(), -1.001);
+   EXPECT_LT(error.Min() + error.Upper(), 0.999);
 }
