@@ -54,6 +54,11 @@ target_link_libraries(MyExeOrLib PUBLIC Minuit2::Minuit2)
 
 You do not need to add include directories or anything else for Minuit2; the CMake target system handles all of this for you.
 
+Use the same C++ standard for your application and the Minuit2 library you
+link against. For example, configure both projects with
+`-DCMAKE_CXX_STANDARD=17` for a C++17 build. Minuit2 uses `std::span` from the
+standard library in C++20 and its bundled backport in C++17.
+
 ## Packaging
 
 To build a binary package (add other generators with `-G`):
