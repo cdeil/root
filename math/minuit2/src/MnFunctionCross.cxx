@@ -388,23 +388,29 @@ L500:
       // curvature is negative
       if (determ < prec.Eps())
          return MnCross(fState, nfcn);
-      double rt = std::sqrt(determ);
-      double x1 = (-coeff2 + rt) / (2. * coeff3);
-      double x2 = (-coeff2 - rt) / (2. * coeff3);
-      double s1 = coeff2 + 2. * x1 * coeff3;
-      double s2 = coeff2 + 2. * x2 * coeff3;
+      double slope = coeff2;
+      if (coeff3 == 0. && coeff2 > 0.) {
+         // The three points are on a rising line, which has a single crossing.
+         aopt = (aim - coeff1) / coeff2;
+      } else {
+         double rt = std::sqrt(determ);
+         double x1 = (-coeff2 + rt) / (2. * coeff3);
+         double x2 = (-coeff2 - rt) / (2. * coeff3);
+         double s1 = coeff2 + 2. * x1 * coeff3;
+         double s2 = coeff2 + 2. * x2 * coeff3;
 
-      print.Debug("Parabola fit: x1", x1, "x2", x2, "s1", s1, "s2", s2);
+         print.Debug("Parabola fit: x1", x1, "x2", x2, "s1", s1, "s2", s2);
 
-      if (s1 * s2 > 0.)
-         print.Warn("Problem 1");
+         if (s1 * s2 > 0.)
+            print.Warn("Problem 1");
 
-      // find with root is the right one
-      aopt = x1;
-      double slope = s1;
-      if (s2 > 0.) {
-         aopt = x2;
-         slope = s2;
+         // find with root is the right one
+         aopt = x1;
+         slope = s1;
+         if (s2 > 0.) {
+            aopt = x2;
+            slope = s2;
+         }
       }
 
       print.Debug("Parabola fit: aopt", aopt, "slope", slope);

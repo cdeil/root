@@ -13,6 +13,8 @@
 #include <Minuit2/MnUserParameters.h>
 #include <Minuit2/MnUserParameterState.h>
 #include <Minuit2/MnUserTransformation.h>
+#include <Minuit2/MnCross.h>
+#include <Minuit2/MnFunctionCross.h>
 #include <Minuit2/MnMinos.h>
 #include <Minuit2/MinosError.h>
 #include <Minuit2/Minuit2Minimizer.h>
@@ -798,6 +800,36 @@ TEST(Minuit2, MinosAtExactLimit)
       EXPECT_EQ(limit > 0. ? error.Lower() : error.Upper(), 0.);
       EXPECT_NEAR(limit > 0. ? error.Upper() : -error.Lower(), std::sqrt(2.) - 1., 1.e-3);
    }
+}
+
+// MINOS on the linear tails of the Huber loss: the parabola through the last three points has no curvature.
+TEST(Minuit2, MinosCrossingOnLinearProfile)
+{
+   using namespace ROOT::Minuit2;
+   // All values below are exact in binary floating point, so the three points are exactly on a line.
+   struct Huber final : FCNBase {
+      mutable bool sawNaN = false;
+      double Up() const override { return 1.; }
+      double operator()(const std::vector<double> &p) const override
+      {
+         sawNaN |= std::isnan(p[0]);
+         const double x = std::abs(p[0]);
+         return x <= 0.125 ? x * x : 0.125 * (2. * x - 0.125);
+      }
+   } fcn;
+
+   MnUserParameterState state;
+   state.Add("x", 0., 1.);
+   state.Fix(0u);
+   const unsigned int par[] = {0};
+   for (double direction : {-1., 1.}) {
+      const double start[] = {direction};
+      const auto cross = MnFunctionCross(fcn, state, 0., MnStrategy{1})(par, start, start, 0.1, 0);
+      ASSERT_TRUE(cross.IsValid());
+      // The loss is 1 at |x| = (1 / 0.125 + 0.125) / 2 = 4.0625.
+      EXPECT_DOUBLE_EQ(1. + cross.Value(), 4.0625);
+   }
+   EXPECT_FALSE(fcn.sawNaN);
 }
 
 // The precision set by the user must survive a fit, because MINOS, HESSE and
